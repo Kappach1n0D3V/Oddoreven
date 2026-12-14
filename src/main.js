@@ -4,20 +4,30 @@ import { buildInviteUrl, normalizeRoomCode } from './net/roomCode.js';
 import { renderHandSvg } from './ui/hands.js';
 import { sfx } from './ui/audio.js';
 import { GameController, SCREENS } from './game/controller.js';
+import { Stadium3DStage } from './three/stadiumScene.js';
 
 const appEl = document.getElementById('app');
+const bg3dRoot = document.getElementById('bg-3d-root');
+
+const stage3d = new Stadium3DStage();
+stage3d.mountTo(bg3dRoot);
 
 const ui = {
   playerName: localStorage.getItem('hc_player_name') || '',
   wickets: Number(localStorage.getItem('hc_wickets')) || 1,
   turnSeconds: Number(localStorage.getItem('hc_turn_seconds')) || 0,
+  motionEnabled: localStorage.getItem('hc_motion') !== '0',
   joinCode: '',
   showRulesModal: false,
   toastText: '',
   toastTimer: null,
   reactions: { host: null, guest: null },
   reactionTimers: { host: null, guest: null },
+  lastRenderedScreen: null,
+  lastEventRef: null,
 };
+
+stage3d.setMotionEnabled(ui.motionEnabled);
 
 // Check ?room=XXXXX invite parameter on load
 const urlParams = new URLSearchParams(window.location.search);
@@ -69,6 +79,7 @@ const controller = new GameController({
 
 window.addEventListener('beforeunload', () => {
   controller.roomClient?.close('Tab closed');
+  stage3d.dispose();
 });
 
 // Keyboard shortcuts 1..6 for speedy desktop throws
@@ -104,7 +115,8 @@ function formatTransportPill(vm) {
 }
 
 function renderTopBar(vm) {
-  const muteLabel = sfx.muted ? '🔇 Muted' : '🔊 Sound';
+  const muteLabel = sfx.muted ? '🔇' : '🔊';
+  const motionLabel = ui.motionEnabled ? '✨ 3D' : '🌙 Calm';
   const backBtn =
     vm.screen !== SCREENS.HOME
       ? `<button class="ghost-btn" data-action="leave-home">← Leave</button>`
@@ -115,13 +127,14 @@ function renderTopBar(vm) {
         <div class="brand-badge">🏏</div>
         <div>
           <div class="brand-title">HAND CRICKET <span style="color:var(--gold)">1–6</span></div>
-          <div class="brand-sub">Odd or Even · 2P PvP</div>
+          <div class="brand-sub">3D Odd or Even · PvP</div>
         </div>
       </div>
       <div class="topbar-actions">
         ${backBtn}
+        <button class="icon-btn" data-action="toggle-motion" title="Toggle 3D motion intensity">${motionLabel}</button>
         <button class="icon-btn" data-action="open-rules">📖 Rules</button>
-        <button class="icon-btn" data-action="toggle-mute">${muteLabel}</button>
+        <button class="icon-btn" data-action="toggle-mute" aria-label="Toggle sound">${muteLabel}</button>
       </div>
     </header>
   `;
@@ -135,7 +148,7 @@ function renderHome(vm) {
   const gestureCards = NUMBERS.map(
     (n) => `
       <div class="gesture-chip">
-        ${renderHandSvg(n, { size: 46 })}
+        ${renderHandSvg(n, { size: 42 })}
         <span>${n}</span>
         <small>${escapeHtml(GESTURES[n].tag)}</small>
       </div>
@@ -143,17 +156,17 @@ function renderHome(vm) {
   ).join('');
 
   return `
-    <section class="hero-header">
-      <div class="hero-kicker">✋ Numbers 1 to 6 · Simultaneous Commit-Reveal</div>
+    <section class="hero-header motion-enter">
+      <div class="hero-kicker">✋ 3D Floodlit Pitch · Numbers 1 to 6</div>
       <h1 class="hero-title">Classic <span>Odd or Even</span> Hand Cricket</h1>
       <p class="hero-sub">
-        Create a private 2-player PvP room, share the 5-letter room code with your friend, toss Odd or Even,
-        and throw fingers 1–6 to score runs or trap their wicket.
+        Create a 2-player PvP room, share your 5-letter code, toss the 3D coin, and throw fingers 1–6
+        to smash sixes or shatter your opponent's stumps.
       </p>
       ${inviteNotice}
     </section>
 
-    <section class="home-grid">
+    <section class="home-grid motion-enter">
       <div class="panel ${invitedRoom ? '' : 'panel-highlight'}">
         <div class="panel-header">
           <h2 class="panel-title">🏟️ Create Room</h2>
@@ -239,16 +252,16 @@ function renderHome(vm) {
       </form>
     </section>
 
-    <section class="solo-bar">
+    <section class="solo-bar motion-enter">
       <div class="solo-copy">
-        <strong>Playing solo or warming up?</strong> Try the full 1–6 Odd/Even match against WillowBot right away.
+        <strong>Playing solo or warming up?</strong> Try the full 3D 1–6 Odd/Even match against WillowBot right away.
       </div>
       <button class="btn btn-secondary" data-action="play-cpu">🤖 Practice vs CPU</button>
     </section>
 
-    <section class="panel" style="padding:14px 18px">
+    <section class="panel motion-enter" style="padding:14px 16px">
       <div class="panel-header">
-        <span style="font-weight:800;font-size:0.92rem">✋ Official 1–6 Hand Signals</span>
+        <span style="font-weight:800;font-size:0.9rem">✋ Official 1–6 Hand Signals</span>
         <span class="pill">Match number = OUT!</span>
       </div>
       <div class="gesture-strip">${gestureCards}</div>
@@ -263,14 +276,14 @@ function renderRoomLobby(vm) {
   }`;
 
   return `
-    <section class="panel room-card">
+    <section class="panel room-card motion-enter">
       <div class="panel-header">
         <h2 class="panel-title">🏟️ Match Room Ready</h2>
         ${formatTransportPill(vm)}
       </div>
 
       <div class="code-showcase">
-        <span style="font-size:0.8rem;color:var(--text-muted);text-transform:uppercase;letter-spacing:0.08em;font-weight:700">
+        <span style="font-size:0.78rem;color:var(--text-muted);text-transform:uppercase;letter-spacing:0.08em;font-weight:700">
           Share this room code with your opponent
         </span>
         <div class="code-big" id="room-code-display">${escapeHtml(vm.roomCode)}</div>
@@ -327,7 +340,7 @@ function renderScoreboard(vm) {
             <span>${escapeHtml(m.players[vm.mySide].name)}</span>
             <span class="pill pill-gold">You</span>
           </div>
-          <div class="score-meta">Match #${m.matchNumber} · ${m.settings.wickets} Wicket${m.settings.wickets > 1 ? 's' : ''}</div>
+          <div class="score-meta">Match #${m.matchNumber} · ${m.settings.wickets} Wkt</div>
         </div>
         <div class="score-center">
           <div class="target-box">🪙 ODD OR EVEN TOSS</div>
@@ -335,10 +348,10 @@ function renderScoreboard(vm) {
         </div>
         <div class="score-side right">
           <div class="score-name-row">
-            <span class="pill">${vm.mode === 'cpu' ? 'CPU' : 'Opponent'}</span>
+            <span class="pill">${vm.mode === 'cpu' ? 'CPU' : 'Opp'}</span>
             <span>${escapeHtml(m.players[vm.opponentSide].name)}</span>
           </div>
-          <div class="score-meta">${m.toss.call ? `Call: ${m.toss.caller === vm.mySide ? 'You' : m.players[m.toss.caller].name} picked ${m.toss.call}` : 'Choosing Odd or Even...'}</div>
+          <div class="score-meta">${m.toss.call ? `${m.toss.caller === vm.mySide ? 'You' : escapeHtml(m.players[m.toss.caller].name)} picked ${m.toss.call}` : 'Choosing Odd/Even...'}</div>
         </div>
       </section>
     `;
@@ -346,7 +359,6 @@ function renderScoreboard(vm) {
 
   const inn = m.inningsData[m.innings];
   const batSide = m.battingSide;
-  const bowlSide = m.bowlingSide;
   const inn1 = m.inningsData[1];
 
   const renderSideScore = (side, alignRight) => {
@@ -361,10 +373,10 @@ function renderScoreboard(vm) {
     let subLine = '';
     if (isBat) {
       bigLine = `${inn.runs}/${inn.wicketsLost}`;
-      subLine = `${inn.balls} ball${inn.balls === 1 ? '' : 's'} · ${m.settings.wickets - inn.wicketsLost} wkt left`;
+      subLine = `${inn.balls}b · ${m.settings.wickets - inn.wicketsLost} wkt left`;
     } else if (m.innings === 2) {
       bigLine = `${inn1.runs}/${inn1.wicketsLost}`;
-      subLine = `1st Inn (${inn1.balls} balls)`;
+      subLine = `1st Inn (${inn1.balls}b)`;
     } else {
       bigLine = `${inn.wicketsLost}/${m.settings.wickets}`;
       subLine = `Wickets taken`;
@@ -383,10 +395,13 @@ function renderScoreboard(vm) {
 
   let centerTag = `<div class="target-box">INNINGS 1</div>`;
   let subCenter = '';
+  let progressBar = '';
   if (m.innings === 2 && m.target !== null) {
     const needed = Math.max(0, m.target - inn.runs);
+    const pct = Math.min(100, Math.round((inn.runs / Math.max(1, m.target)) * 100));
     centerTag = `<div class="target-box">TARGET ${m.target}</div>`;
-    subCenter = `<span style="font-size:0.78rem;color:var(--gold-bright);font-weight:700">Need ${needed} run${needed === 1 ? '' : 's'}</span>`;
+    subCenter = `<span style="font-size:0.74rem;color:var(--gold-bright);font-weight:700">Need ${needed} run${needed === 1 ? '' : 's'}</span>`;
+    progressBar = `<div class="chase-track"><div class="chase-fill" style="width:${pct}%"></div></div>`;
   }
 
   return `
@@ -395,6 +410,7 @@ function renderScoreboard(vm) {
       <div class="score-center">
         ${centerTag}
         ${subCenter}
+        ${progressBar}
         ${formatTransportPill(vm)}
       </div>
       ${renderSideScore(vm.opponentSide, true)}
@@ -402,13 +418,12 @@ function renderScoreboard(vm) {
   `;
 }
 
-function getStageHands(vm) {
+function getStageHudState(vm) {
   const m = vm.match;
   const mySide = vm.mySide;
   const oppSide = vm.opponentSide;
   const phase = m.phase;
 
-  // During active pick/commit round before reveal
   const isPlayableRound =
     phase === PHASES.TOSS_THROW || phase === PHASES.INNINGS_1 || phase === PHASES.INNINGS_2;
 
@@ -418,9 +433,7 @@ function getStageHands(vm) {
       oppHand: 'fist',
       myStatus: 'Throwing...',
       oppStatus: 'Throwing...',
-      centerBadge: `<div class="outcome-badge outcome-runs">1 · 2 · 3!</div>`,
-      shaking: true,
-      pop: false,
+      centerBadge: `<div class="outcome-badge outcome-runs">1 · 2 · 3 · THROW!</div>`,
     };
   }
 
@@ -428,15 +441,12 @@ function getStageHands(vm) {
     return {
       myHand: vm.localLocked ? vm.localPickValue : 'fist',
       oppHand: 'fist',
-      myStatus: vm.localLocked ? `Locked: ${vm.localPickValue} 🔒` : 'Pick your hand',
+      myStatus: vm.localLocked ? `Locked: ${vm.localPickValue} 🔒` : 'Pick 1–6',
       oppStatus: vm.remoteLocked ? 'Locked In 🔒' : 'Thinking...',
-      centerBadge: `<div class="pill pill-gold">COMMITTED</div>`,
-      shaking: false,
-      pop: false,
+      centerBadge: `<div class="pill pill-gold">SIMULTANEOUS LOCK</div>`,
     };
   }
 
-  // Show last event revealed hands when available
   const ev = m.lastEvent;
   if (ev && (ev.kind === 'BALL' || ev.kind === 'TOSS')) {
     const myVal = mySide === 'host' ? ev.hostNum : ev.guestNum;
@@ -448,9 +458,7 @@ function getStageHands(vm) {
         oppHand: oppVal,
         myStatus: `Threw ${myVal}`,
         oppStatus: `Threw ${oppVal}`,
-        centerBadge: `<div class="outcome-badge outcome-six">SUM ${ev.sum} · ${ev.parity}</div>`,
-        shaking: false,
-        pop: true,
+        centerBadge: `<div class="outcome-badge outcome-six">🪙 SUM ${ev.sum} · ${ev.parity}</div>`,
       };
     }
 
@@ -473,8 +481,6 @@ function getStageHands(vm) {
       myStatus: `Threw ${myVal}`,
       oppStatus: `Threw ${oppVal}`,
       centerBadge: `<div class="outcome-badge ${badgeClass}">${badgeText}</div>`,
-      shaking: false,
-      pop: true,
     };
   }
 
@@ -483,31 +489,24 @@ function getStageHands(vm) {
     oppHand: 'fist',
     myStatus: 'Ready',
     oppStatus: 'Ready',
-    centerBadge: `<div class="pill">VS</div>`,
-    shaking: false,
-    pop: false,
+    centerBadge: m.phase === PHASES.TOSS_CALL ? `<div class="pill pill-gold">🪙 COIN TOSS</div>` : `<div class="pill">VS</div>`,
   };
 }
 
-function renderArena(vm) {
+function renderArenaOverlayHtml(vm) {
   const m = vm.match;
-  const stage = getStageHands(vm);
-  const myRoleClass = m.battingSide === vm.mySide ? 'batting' : m.bowlingSide === vm.mySide ? 'bowling' : '';
-  const oppRoleClass =
-    m.battingSide === vm.opponentSide ? 'batting' : m.bowlingSide === vm.opponentSide ? 'bowling' : '';
-
+  const hud = getStageHudState(vm);
   const myLabel =
     m.battingSide === vm.mySide
-      ? `🏏 ${escapeHtml(m.players[vm.mySide].name)} (Batting)`
+      ? `🏏 ${escapeHtml(m.players[vm.mySide].name)}`
       : m.bowlingSide === vm.mySide
-        ? `⚾ ${escapeHtml(m.players[vm.mySide].name)} (Bowling)`
+        ? `⚾ ${escapeHtml(m.players[vm.mySide].name)}`
         : `${escapeHtml(m.players[vm.mySide].name)} (You)`;
-
   const oppLabel =
     m.battingSide === vm.opponentSide
-      ? `🏏 ${escapeHtml(m.players[vm.opponentSide].name)} (Batting)`
+      ? `🏏 ${escapeHtml(m.players[vm.opponentSide].name)}`
       : m.bowlingSide === vm.opponentSide
-        ? `⚾ ${escapeHtml(m.players[vm.opponentSide].name)} (Bowling)`
+        ? `⚾ ${escapeHtml(m.players[vm.opponentSide].name)}`
         : escapeHtml(m.players[vm.opponentSide].name);
 
   const myBubble = ui.reactions[vm.mySide]
@@ -520,38 +519,28 @@ function renderArena(vm) {
   const commentary =
     m.lastEvent?.commentary ||
     (m.phase === PHASES.TOSS_CALL
-      ? 'Start with the Odd or Even toss!'
-      : 'Pick a number from 1 to 6 simultaneously!');
+      ? 'Call Odd or Even to spin the toss coin!'
+      : 'Pick 1–6 simultaneously — drag stage to tilt 3D view');
 
   return `
-    <section class="arena">
-      <div class="duel-row">
-        <div class="hand-stage ${myRoleClass}">
-          ${myBubble}
-          <div class="hand-stage-label">${myLabel}</div>
-          <div class="hand-visual ${stage.shaking ? 'shaking' : stage.pop ? 'pop' : ''}">
-            ${renderHandSvg(stage.myHand, { size: 88 })}
-          </div>
-          <div class="hand-value-pill">${escapeHtml(stage.myStatus)}</div>
-        </div>
-
-        <div class="duel-center">
-          ${stage.centerBadge}
-          ${vm.roomCode ? `<span class="pill" style="font-family:var(--font-mono)">#${escapeHtml(vm.roomCode)}</span>` : ''}
-        </div>
-
-        <div class="hand-stage ${oppRoleClass}">
-          ${oppBubble}
-          <div class="hand-stage-label">${oppLabel}</div>
-          <div class="hand-visual ${stage.shaking ? 'shaking' : stage.pop ? 'pop' : ''}">
-            ${renderHandSvg(stage.oppHand, { size: 88, mirrored: true })}
-          </div>
-          <div class="hand-value-pill">${escapeHtml(stage.oppStatus)}</div>
-        </div>
+    <div class="hud-top-row">
+      <div class="hud-player-chip ${vm.localLocked ? 'locked' : ''}">
+        <span class="hud-chip-name">${myLabel}</span>
+        <span class="hud-chip-status">${escapeHtml(hud.myStatus)}</span>
+        ${myBubble}
       </div>
+      <div class="hud-player-chip right ${vm.remoteLocked ? 'locked' : ''}">
+        <span class="hud-chip-name">${oppLabel}</span>
+        <span class="hud-chip-status">${escapeHtml(hud.oppStatus)}</span>
+        ${oppBubble}
+      </div>
+    </div>
 
+    <div class="hud-bottom-row">
+      ${hud.centerBadge}
       <div class="commentary-bar">${escapeHtml(commentary)}</div>
-    </section>
+    </div>
+    ${stage3d.supported ? '<div class="tilt-hint">Drag to tilt 3D camera</div>' : ''}
   `;
 }
 
@@ -562,11 +551,10 @@ function renderActionPanel(vm) {
       ? `<span class="clock-pill ${vm.shotClockLeft <= 5 ? 'urgent' : ''}">⏱ ${vm.shotClockLeft}s</span>`
       : '';
 
-  // 1. TOSS CALL (Odd or Even)
   if (m.phase === PHASES.TOSS_CALL) {
     const isMyCall = m.toss.caller === vm.mySide;
     return `
-      <section class="action-panel">
+      <section class="action-panel ${isMyCall ? 'turn-live' : ''}">
         <div class="action-header">
           <div class="action-title">
             ${isMyCall ? '🪙 Your Call: Pick Odd or Even!' : `🪙 Waiting for ${escapeHtml(m.players[m.toss.caller].name)} to call Odd or Even...`}
@@ -591,11 +579,10 @@ function renderActionPanel(vm) {
     `;
   }
 
-  // 2. BAT OR BOWL CHOICE
   if (m.phase === PHASES.BAT_BOWL_CHOICE) {
     const isWinner = m.toss.winner === vm.mySide;
     return `
-      <section class="action-panel">
+      <section class="action-panel ${isWinner ? 'turn-live' : ''}">
         <div class="action-header">
           <div class="action-title">
             ${
@@ -624,15 +611,14 @@ function renderActionPanel(vm) {
     `;
   }
 
-  // 3. INNINGS BREAK
   if (m.phase === PHASES.INNINGS_BREAK) {
     const inn1 = m.inningsData[1];
     const chaserName = m.players[m.bowlingSide].name;
     return `
-      <section class="action-panel">
+      <section class="action-panel turn-live">
         <div class="summary-box">
           <span class="pill pill-gold">🔄 Innings Break</span>
-          <h3 style="margin:0;font-size:1.4rem">Target to Win: <span style="color:var(--gold-bright)">${m.target} Runs</span></h3>
+          <h3 style="margin:0;font-size:1.35rem">Target to Win: <span style="color:var(--gold-bright)">${m.target} Runs</span></h3>
           <p style="margin:0;color:var(--text-muted)">
             ${escapeHtml(m.players[m.battingSide].name)} scored <strong>${inn1.runs}/${inn1.wicketsLost}</strong> in ${inn1.balls} ball${inn1.balls === 1 ? '' : 's'}.
             Now <strong>${escapeHtml(chaserName)}</strong> comes out to bat!
@@ -645,7 +631,6 @@ function renderActionPanel(vm) {
     `;
   }
 
-  // 4. MATCH OVER
   if (m.phase === PHASES.MATCH_OVER) {
     const res = m.result;
     let headline = '🤝 Match Tied!';
@@ -669,10 +654,10 @@ function renderActionPanel(vm) {
     }
 
     return `
-      <section class="action-panel">
+      <section class="action-panel turn-live">
         <div class="summary-box">
           <span class="pill ${pillClass}">${escapeHtml(res.marginText)}</span>
-          <h2 style="margin:0;font-size:1.7rem">${headline}</h2>
+          <h2 style="margin:0;font-size:1.6rem">${headline}</h2>
           <div class="summary-cards">
             <div class="summary-card">
               <h4>1st Innings · ${escapeHtml(m.players[i1.battingSide].name)}</h4>
@@ -700,14 +685,13 @@ function renderActionPanel(vm) {
     `;
   }
 
-  // 5. TOSS THROW OR LIVE INNINGS (Pick 1..6)
   const isTossThrow = m.phase === PHASES.TOSS_THROW;
   const amBatting = m.battingSide === vm.mySide;
   const promptTitle = isTossThrow
     ? `🪙 Toss Throw (${m.toss.caller === vm.mySide ? `You called ${m.toss.call}` : `${escapeHtml(m.players[m.toss.caller].name)} called ${m.toss.call}`}) — Pick 1 to 6`
     : amBatting
-      ? '🏏 Your Bat! Pick 1–6 to score (avoid matching the bowler!)'
-      : '⚾ Your Bowl! Pick 1–6 to match the batter & take a wicket!';
+      ? '🏏 Your Bat! Pick 1–6 to score runs'
+      : '⚾ Your Bowl! Pick 1–6 to trap a wicket';
 
   const buttons = NUMBERS.map((num) => {
     const selected = vm.localLocked && vm.localPickValue === num;
@@ -719,7 +703,7 @@ function renderActionPanel(vm) {
         data-value="${num}"
         ${disabled ? 'disabled' : ''}
       >
-        ${renderHandSvg(num, { size: 48 })}
+        ${renderHandSvg(num, { size: 42 })}
         <span class="num-digit">${num}</span>
         <span class="num-caption">${isTossThrow ? 'Throw' : amBatting ? `+${num} runs` : `Trap ${num}`}</span>
       </button>
@@ -727,7 +711,7 @@ function renderActionPanel(vm) {
   }).join('');
 
   return `
-    <section class="action-panel">
+    <section class="action-panel ${!vm.localLocked ? 'turn-live' : ''}">
       <div class="action-header">
         <div class="action-title">${promptTitle}</div>
         <div style="display:flex;align-items:center;gap:8px">
@@ -743,7 +727,7 @@ function renderActionPanel(vm) {
 function renderMatchFooter(vm) {
   const m = vm.match;
   const inn = m.inningsData[m.innings];
-  const recentBalls = inn?.history?.slice(-14) || [];
+  const recentBalls = inn?.history?.slice(-12) || [];
 
   const timelineHtml =
     recentBalls.length > 0
@@ -753,7 +737,7 @@ function renderMatchFooter(vm) {
             return `<span class="ball-dot ${cls}" title="Ball ${b.ballNo}: Bat ${b.batNum} vs Bowl ${b.bowlNum}">${b.isOut ? 'W' : b.runsScored}</span>`;
           })
           .join('')
-      : `<span style="color:var(--text-dim);font-size:0.84rem">No balls bowled yet this innings.</span>`;
+      : `<span style="color:var(--text-dim);font-size:0.82rem">No balls bowled yet.</span>`;
 
   const emotes = [
     { emoji: '👏', label: 'Nice!' },
@@ -783,7 +767,7 @@ function renderRulesModal() {
   const legend = NUMBERS.map(
     (n) => `
       <div class="gesture-chip">
-        ${renderHandSvg(n, { size: 48 })}
+        ${renderHandSvg(n, { size: 46 })}
         <span>${n}</span>
         <small>${escapeHtml(GESTURES[n].gesture)}</small>
       </div>
@@ -799,16 +783,47 @@ function renderRulesModal() {
         </div>
         <ol class="rules-list">
           <li><strong>Create or Join Room:</strong> One player creates a room to get a 5-letter code and shares it; the opponent types the code (or opens the invite link) to enter.</li>
-          <li><strong>The Odd or Even Toss:</strong> One player calls <strong>Odd</strong> or <strong>Even</strong>, then both simultaneously throw a number from <strong>1 to 6</strong>. Add both numbers together — if the sum matches the call, that player wins the toss!</li>
+          <li><strong>The Odd or Even Toss:</strong> One player calls <strong>Odd</strong> or <strong>Even</strong>, then both simultaneously throw a number from <strong>1 to 6</strong>. The 3D gold coin flips and lands on the winning parity!</li>
           <li><strong>Choose Bat or Bowl:</strong> The toss winner decides whether to <strong>Bat</strong> or <strong>Bowl</strong> first.</li>
-          <li><strong>Scoring Runs (1–6):</strong> On every ball, both players secretly lock in a number from 1 to 6 and reveal together. If the numbers are <strong>different</strong>, the batter scores whatever number they threw!</li>
-          <li><strong>Wickets (Getting Out):</strong> If both the batter and bowler throw the <strong>exact same number</strong>, the batter is <strong>OUT!</strong></li>
+          <li><strong>Scoring Runs (1–6):</strong> On every ball, both players secretly lock in 1–6 and reveal together. If the numbers differ, the batter scores their thrown number!</li>
+          <li><strong>Wickets (Getting Out):</strong> If both throw the <strong>exact same number</strong>, the ball smashes the stumps — <strong>OUT!</strong></li>
           <li><strong>Switching Innings & Winning:</strong> Once all agreed wickets fall (default 1 wicket), players swap roles. The chaser needs <strong>1st Innings Score + 1</strong> to win!</li>
         </ol>
         <div class="gesture-strip">${legend}</div>
       </div>
     </div>
   `;
+}
+
+function renderFallback2dArena(vm) {
+  const hud = getStageHudState(vm);
+  return `
+    <div class="fallback-2d-duel">
+      <div>${renderHandSvg(hud.myHand, { size: 84 })}</div>
+      <div></div>
+      <div>${renderHandSvg(hud.oppHand, { size: 84, mirrored: true })}</div>
+    </div>
+  `;
+}
+
+function sync3dEvents(vm) {
+  stage3d.syncFromViewModel(vm);
+  const ev = vm.match?.lastEvent || null;
+  if (ev && ev !== ui.lastEventRef) {
+    ui.lastEventRef = ev;
+    if (ev.kind === 'TOSS') {
+      sfx.playToss();
+      stage3d.triggerCoinToss({ parity: ev.parity });
+    } else if (ev.kind === 'BALL') {
+      stage3d.triggerBallOutcome({ isOut: ev.isOut, runsScored: ev.runsScored });
+    }
+  }
+  if (vm.match?.phase === PHASES.MATCH_OVER && vm.match.result?.winner === vm.mySide) {
+    stage3d.triggerVictoryFireworks();
+  }
+  if (!vm.match) {
+    ui.lastEventRef = null;
+  }
 }
 
 function render(vm) {
@@ -826,42 +841,87 @@ function render(vm) {
       </div>`
     : '';
 
-  let bodyHtml = '';
-  if (vm.screen === SCREENS.HOME) {
-    bodyHtml = renderHome(vm);
-  } else if (vm.screen === SCREENS.ROOM_LOBBY) {
-    bodyHtml = renderRoomLobby(vm);
-  } else if (vm.screen === SCREENS.MATCH && vm.match) {
-    bodyHtml = `
-      ${renderScoreboard(vm)}
-      ${renderArena(vm)}
-      ${renderActionPanel(vm)}
-      ${renderMatchFooter(vm)}
-    `;
+  // Fast incremental update during MATCH so #arena-3d-slot canvas never gets wiped/re-mounted!
+  if (vm.screen === SCREENS.MATCH && vm.match && ui.lastRenderedScreen === SCREENS.MATCH) {
+    const topSlot = document.getElementById('match-top-slot');
+    const alertSlot = document.getElementById('match-alert-slot');
+    const scoreSlot = document.getElementById('match-scoreboard-slot');
+    const overlaySlot = document.getElementById('arena-hud-overlay');
+    const actionSlot = document.getElementById('match-action-slot');
+    const footerSlot = document.getElementById('match-footer-slot');
+    const modalSlot = document.getElementById('modal-root');
+    const toastSlot = document.getElementById('toast-root');
+
+    if (topSlot && scoreSlot && overlaySlot && actionSlot && footerSlot) {
+      topSlot.innerHTML = renderTopBar(vm);
+      alertSlot.innerHTML = `${errHtml}${warnHtml}`;
+      scoreSlot.innerHTML = renderScoreboard(vm);
+      overlaySlot.innerHTML = renderArenaOverlayHtml(vm);
+      actionSlot.innerHTML = renderActionPanel(vm);
+      footerSlot.innerHTML = renderMatchFooter(vm);
+      modalSlot.innerHTML = renderRulesModal();
+      toastSlot.innerHTML = ui.toastText ? `<div class="toast">${escapeHtml(ui.toastText)}</div>` : '';
+      if (!stage3d.supported) {
+        const slot = document.getElementById('arena-3d-slot');
+        if (slot) slot.innerHTML = renderFallback2dArena(vm);
+      }
+      sync3dEvents(vm);
+      return;
+    }
   }
 
-  const toastHtml = ui.toastText ? `<div class="toast">${escapeHtml(ui.toastText)}</div>` : '';
+  // Park 3D canvas safely in bg3dRoot before replacing #app innerHTML
+  stage3d.mountTo(bg3dRoot);
+
+  let bodyHtml = '';
+  if (vm.screen === SCREENS.HOME) {
+    bodyHtml = `${errHtml}${warnHtml}${renderHome(vm)}`;
+  } else if (vm.screen === SCREENS.ROOM_LOBBY) {
+    bodyHtml = `${errHtml}${warnHtml}${renderRoomLobby(vm)}`;
+  } else if (vm.screen === SCREENS.MATCH && vm.match) {
+    appEl.innerHTML = `
+      <div class="app-shell">
+        <div id="match-top-slot">${renderTopBar(vm)}</div>
+        <div id="match-alert-slot">${errHtml}${warnHtml}</div>
+        <div id="match-scoreboard-slot">${renderScoreboard(vm)}</div>
+        <div class="arena-3d-frame">
+          <div id="arena-3d-slot" class="arena-3d-slot">${stage3d.supported ? '' : renderFallback2dArena(vm)}</div>
+          <div id="arena-hud-overlay" class="arena-hud-overlay">${renderArenaOverlayHtml(vm)}</div>
+        </div>
+        <div id="match-action-slot">${renderActionPanel(vm)}</div>
+        <div id="match-footer-slot">${renderMatchFooter(vm)}</div>
+      </div>
+      <div id="modal-root">${renderRulesModal()}</div>
+      <div id="toast-root">${ui.toastText ? `<div class="toast">${escapeHtml(ui.toastText)}</div>` : ''}</div>
+    `;
+    ui.lastRenderedScreen = SCREENS.MATCH;
+    const arenaSlot = document.getElementById('arena-3d-slot');
+    if (stage3d.supported && arenaSlot) {
+      stage3d.mountTo(arenaSlot);
+    }
+    sync3dEvents(vm);
+    return;
+  }
 
   appEl.innerHTML = `
     <div class="app-shell">
       ${renderTopBar(vm)}
-      ${errHtml}
-      ${warnHtml}
       ${bodyHtml}
     </div>
-    ${renderRulesModal()}
-    ${toastHtml}
+    <div id="modal-root">${renderRulesModal()}</div>
+    <div id="toast-root">${ui.toastText ? `<div class="toast">${escapeHtml(ui.toastText)}</div>` : ''}</div>
   `;
+  ui.lastRenderedScreen = vm.screen;
+  sync3dEvents(vm);
 }
 
-// Event delegation for crisp updates without losing listener bindings
+// Event delegation
 appEl.addEventListener('input', (e) => {
   const target = e.target;
   const role = target.dataset?.input;
   if (role === 'player-name') {
     ui.playerName = target.value;
     localStorage.setItem('hc_player_name', ui.playerName);
-    // Sync the sibling name field on Home without full re-render
     appEl.querySelectorAll('[data-input="player-name"]').forEach((el) => {
       if (el !== target) el.value = ui.playerName;
     });
@@ -974,6 +1034,13 @@ appEl.addEventListener('click', async (e) => {
 
     case 'toggle-mute':
       sfx.toggleMute();
+      render(controller.getViewModel());
+      break;
+
+    case 'toggle-motion':
+      ui.motionEnabled = !ui.motionEnabled;
+      localStorage.setItem('hc_motion', ui.motionEnabled ? '1' : '0');
+      stage3d.setMotionEnabled(ui.motionEnabled);
       render(controller.getViewModel());
       break;
 

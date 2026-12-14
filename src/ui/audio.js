@@ -81,6 +81,12 @@ class SoundFX {
     this._tone({ freq: 195, endFreq: 65, duration: 0.28, type: 'square', gain: 0.09, delay: 0.07 });
   }
 
+  playToss() {
+    this._tone({ freq: 1180, endFreq: 1640, duration: 0.12, type: 'sine', gain: 0.1 });
+    this._tone({ freq: 1560, endFreq: 1980, duration: 0.16, type: 'triangle', gain: 0.09, delay: 0.08 });
+    this._tone({ freq: 1320, duration: 0.22, type: 'sine', gain: 0.08, delay: 0.18 });
+  }
+
   playWin() {
     const notes = [523.25, 659.25, 783.99, 1046.5];
     notes.forEach((f, i) => {
