@@ -22,4 +22,5 @@ npm install
 npm test
 npm run dev
 npm run build
+npm run deploy   # publishes dist/ to gh-pages branch
 ```
