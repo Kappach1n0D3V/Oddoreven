@@ -4,41 +4,84 @@ function damp(current, target, lambda, dt) {
   return THREE.MathUtils.lerp(current, target, 1 - Math.exp(-lambda * dt));
 }
 
-function buildFinger({ radius, len1, len2, skinMat, nailMat }) {
-  const basePivot = new THREE.Group();
-
-  const knuckle = new THREE.Mesh(new THREE.SphereGeometry(radius * 1.05, 14, 12), skinMat);
-  knuckle.castShadow = true;
-  basePivot.add(knuckle);
-
-  const seg1 = new THREE.Mesh(new THREE.CapsuleGeometry(radius, len1, 6, 12), skinMat);
-  seg1.position.y = len1 * 0.5 + radius * 0.35;
-  seg1.castShadow = true;
-  basePivot.add(seg1);
-
-  const midPivot = new THREE.Group();
-  midPivot.position.y = len1 + radius * 0.65;
-  basePivot.add(midPivot);
-
-  const midJoint = new THREE.Mesh(new THREE.SphereGeometry(radius * 0.94, 12, 10), skinMat);
-  midPivot.add(midJoint);
-
-  const seg2 = new THREE.Mesh(new THREE.CapsuleGeometry(radius * 0.88, len2, 6, 12), skinMat);
-  seg2.position.y = len2 * 0.5 + radius * 0.2;
-  seg2.castShadow = true;
-  midPivot.add(seg2);
-
-  // Subtle fingernail detail on back/front tip
-  const nail = new THREE.Mesh(new THREE.BoxGeometry(radius * 1.15, radius * 1.15, radius * 0.32), nailMat);
-  nail.position.set(0, len2 + radius * 0.45, -radius * 0.72);
-  midPivot.add(nail);
-
-  return { basePivot, midPivot };
+// Each section is a ring around the local Y axis, from wrist to fingertip.
+function loft(profile, material, parent, outline) {
+  const sides = 16;
+  const geometry = new THREE.BufferGeometry();
+  const positions = new THREE.BufferAttribute(new Float32Array(profile.length * sides * 3), 3);
+  geometry.setAttribute('position', positions);
+  const indices = [];
+  const rings = profile.map(([y, width, depth = width, z = 0, x = 0], i) => {
+    const points = [];
+    for (let j = 0; j < sides; j++) {
+      const angle = j * Math.PI * 2 / sides;
+      const point = new THREE.Vector3(x + width * Math.cos(angle), y, z + depth * Math.sin(angle));
+      const a = i * sides + j;
+      const b = i * sides + (j + 1) % sides;
+      positions.setXYZ(a, point.x, point.y, point.z);
+      if (i) indices.push(a - sides, a, b, a - sides, b, b - sides);
+      points.push(point);
+    }
+    return points;
+  });
+  geometry.setIndex(indices);
+  geometry.computeVertexNormals();
+  const mesh = new THREE.Mesh(geometry, material);
+  mesh.castShadow = true;
+  parent.add(mesh);
+  if (outline) mesh.add(new THREE.Mesh(geometry, outline));
+  return { geometry, rings, positions };
 }
 
-/**
- * Articulated 3D hand rig supporting Instructables poses 1..6 + closed fist.
- */
+function buildFinger(parent, x, y, z, radius, length, skin, nailMat, ink, thumb = false) {
+  const pivot = new THREE.Group();
+  pivot.position.set(x, y, z);
+  parent.add(pivot);
+  const profile = [
+    [-0.15, 0], [-0.09, 1.04], [0.08, 1.06], [0.32, 0.94],
+    [0.42, 0.97], [0.49, 0.94], [0.63, 0.85], [0.7, 0.87],
+    [0.77, 0.84], [0.88, 0.83], [0.94, 0.72], [0.98, 0.47], [1, 0],
+  ].map(([t, r]) => [t * length, radius * r, radius * r * 0.94]);
+  const { geometry, rings, positions } = loft(profile, skin, pivot, ink);
+  geometry.boundingSphere = new THREE.Sphere(new THREE.Vector3(), length + radius);
+  const nail = new THREE.Mesh(new THREE.SphereGeometry(1, 12, 8), nailMat);
+  nail.scale.set(radius * 0.57, length * 0.098, radius * 0.14);
+  pivot.add(nail);
+
+  const joint = new THREE.Vector3();
+  const point = new THREE.Vector3();
+  const axis = new THREE.Vector3(thumb ? 0 : 1, 0, thumb ? -1 : 0);
+  const first = length * 0.42;
+  const second = length * 0.7;
+  let lastCurl = Infinity;
+  return (curl, spread, pitch = 0) => {
+    pivot.rotation.set(thumb ? pitch : curl * 0.88, 0, spread, 'ZXY');
+    if (Math.abs(curl - lastCurl) < 0.001) return;
+    lastCurl = curl;
+    const bend = thumb ? curl * 0.42 : curl * 1.02;
+    const tip = thumb ? 0 : curl * 0.54;
+    function deform(v) {
+      const t = v.y / length;
+      joint.set(0, second, 0);
+      v.sub(joint).applyAxisAngle(axis, tip * THREE.MathUtils.smoothstep(t, 0.63, 0.77)).add(joint);
+      joint.set(0, first, 0);
+      v.sub(joint).applyAxisAngle(axis, bend * THREE.MathUtils.smoothstep(t, 0.32, 0.49)).add(joint);
+    }
+    let i = 0;
+    for (const ring of rings) {
+      for (const v of ring) {
+        deform(point.copy(v));
+        positions.setXYZ(i++, point.x, point.y, point.z);
+      }
+    }
+    positions.needsUpdate = true;
+    geometry.computeVertexNormals();
+    nail.position.set(0, length * 0.865, -radius * 0.74);
+    deform(nail.position);
+    nail.quaternion.setFromAxisAngle(axis, bend + tip);
+  };
+}
+
 export function createHandRig({ accentColor = 0xf5b82e, mirrored = false } = {}) {
   const root = new THREE.Group();
   const mirrorGroup = new THREE.Group();
@@ -48,78 +91,76 @@ export function createHandRig({ accentColor = 0xf5b82e, mirrored = false } = {})
   const handPivot = new THREE.Group();
   mirrorGroup.add(handPivot);
 
-  const skinMat = new THREE.MeshStandardMaterial({
-    color: 0xf4c398,
-    roughness: 0.52,
-    metalness: 0.04,
+  const ink = new THREE.ShaderMaterial({
+    side: THREE.BackSide,
+    vertexShader: `
+      void main() {
+        vec4 p = modelViewMatrix * vec4(position, 1.);
+        p.xy += (normalMatrix * normal).xy * .027;
+        p.z -= .042;
+        gl_Position = projectionMatrix * p;
+      }`,
+    fragmentShader: 'void main() { gl_FragColor = vec4(.13, .065, .105, 1.); }',
   });
-  const palmShadeMat = new THREE.MeshStandardMaterial({
-    color: 0xe3aa7d,
-    roughness: 0.58,
-    metalness: 0.03,
+  const skin = new THREE.ShaderMaterial({
+    vertexShader: `
+      varying vec3 n;
+      void main() {
+        n = normalMatrix * normal;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.);
+      }`,
+    fragmentShader: `
+      varying vec3 n;
+      void main() {
+        vec3 normal = normalize(n);
+        float light = dot(normal, normalize(vec3(-.4, .82, .62)));
+        vec3 color = mix(vec3(.57,.235,.235), vec3(.88,.445,.34), smoothstep(-.48,-.41,light));
+        color = mix(color,vec3(1.,.715,.54),smoothstep(.08,.13,light));
+        color = mix(color,vec3(1.,.885,.725),smoothstep(.81,.86,light));
+        color += vec3(.19,.115,.06) * (1.-smoothstep(.05,.27,normal.z));
+        gl_FragColor = vec4(color,1.);
+      }`,
   });
-  const nailMat = new THREE.MeshStandardMaterial({
-    color: 0xfde4d0,
-    roughness: 0.35,
-    metalness: 0.05,
-  });
-  const cuffMat = new THREE.MeshStandardMaterial({
-    color: 0x162432,
-    roughness: 0.55,
-    metalness: 0.2,
-  });
+  const nailMat = new THREE.MeshBasicMaterial({ color: 0xffdfca, toneMapped: false });
+  const creaseMat = new THREE.MeshBasicMaterial({ color: 0xba5940, toneMapped: false });
+  const cuffMat = new THREE.MeshStandardMaterial({ color: 0x192342, roughness: 0.65 });
   const glowRingMat = new THREE.MeshStandardMaterial({
-    color: accentColor,
-    emissive: accentColor,
-    emissiveIntensity: 0.55,
-    roughness: 0.3,
-    metalness: 0.5,
+    color: accentColor, emissive: accentColor, emissiveIntensity: 0.45,
   });
+  loft([
+    [-0.85, 0, 0], [-0.81, 0.33, 0.22], [-0.5, 0.35, 0.24],
+    [-0.34, 0.46, 0.29, 0, -0.025], [-0.12, 0.56, 0.315, 0, -0.025],
+    [0.16, 0.555, 0.26], [0.36, 0.54, 0.21], [0.46, 0.48, 0.16],
+    [0.51, 0.32, 0.115], [0.53, 0, 0],
+  ], skin, handPivot, ink);
 
-  // Wrist & glowing team cuff
-  const cuff = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.46, 0.52, 20), cuffMat);
-  cuff.position.y = -0.78;
-  cuff.castShadow = true;
-  handPivot.add(cuff);
+  for (const points of [
+    [[-0.29, 0.115, 0.237], [-0.01, 0.2, 0.276], [0.31, 0.19, 0.217]],
+    [[-0.33, 0.03, 0.248], [-0.095, -0.05, 0.349], [-0.075, -0.28, 0.3]],
+  ]) {
+    const curve = new THREE.QuadraticBezierCurve3(...points.map(v => new THREE.Vector3(...v)));
+    handPivot.add(new THREE.Mesh(new THREE.TubeGeometry(curve, 12, 0.012, 5), creaseMat));
+  }
 
-  const band = new THREE.Mesh(new THREE.TorusGeometry(0.44, 0.048, 12, 28), glowRingMat);
-  band.rotation.x = Math.PI / 2;
-  band.position.y = -0.62;
-  handPivot.add(band);
+  loft([
+    [-1.14, 0, 0], [-1.12, 0.45, 0.35], [-1.05, 0.49, 0.39],
+    [-0.65, 0.445, 0.345], [-0.55, 0.46, 0.36], [-0.51, 0.34, 0.24],
+  ], cuffMat, handPivot, ink);
+  for (const [y, r, height] of [[-1.025, 0.496, 0.11], [-0.89, 0.482, 0.04], [-0.59, 0.47, 0.065]]) {
+    loft([[y - height / 2, r, r - 0.1], [y + height / 2, r, r - 0.1]], glowRingMat, handPivot);
+  }
+  const bolt = new THREE.Shape();
+  bolt.moveTo(0.025, 0.2);
+  for (const [x, y] of [[-0.15, -0.03], [-0.025, -0.03], [-0.08, -0.2], [0.16, 0.055], [0.03, 0.055], [0.1, 0.2]]) bolt.lineTo(x, y);
+  const badge = new THREE.Mesh(new THREE.ShapeGeometry(bolt), glowRingMat);
+  badge.position.set(0, -0.77, 0.395);
+  handPivot.add(badge);
 
-  // Palm body (rounded box + heel cushion)
-  const palm = new THREE.Mesh(new THREE.CapsuleGeometry(0.48, 0.48, 8, 18), skinMat);
-  palm.scale.set(1.25, 1.0, 0.58);
-  palm.position.y = -0.05;
-  palm.castShadow = true;
-  handPivot.add(palm);
-
-  const palmCrease = new THREE.Mesh(new THREE.SphereGeometry(0.32, 14, 12), palmShadeMat);
-  palmCrease.scale.set(1.2, 0.9, 0.45);
-  palmCrease.position.set(0.05, -0.02, 0.14);
-  handPivot.add(palmCrease);
-
-  // Four main fingers (Index -> Pinky)
-  const index = buildFinger({ radius: 0.135, len1: 0.44, len2: 0.36, skinMat, nailMat });
-  index.basePivot.position.set(-0.4, 0.45, 0.02);
-  handPivot.add(index.basePivot);
-
-  const middle = buildFinger({ radius: 0.14, len1: 0.5, len2: 0.4, skinMat, nailMat });
-  middle.basePivot.position.set(-0.13, 0.48, 0.03);
-  handPivot.add(middle.basePivot);
-
-  const ring = buildFinger({ radius: 0.132, len1: 0.45, len2: 0.36, skinMat, nailMat });
-  ring.basePivot.position.set(0.14, 0.45, 0.02);
-  handPivot.add(ring.basePivot);
-
-  const pinky = buildFinger({ radius: 0.115, len1: 0.34, len2: 0.28, skinMat, nailMat });
-  pinky.basePivot.position.set(0.39, 0.38, 0.0);
-  handPivot.add(pinky.basePivot);
-
-  // Thumb pivot
-  const thumb = buildFinger({ radius: 0.145, len1: 0.34, len2: 0.28, skinMat, nailMat });
-  thumb.basePivot.position.set(-0.56, -0.14, 0.14);
-  handPivot.add(thumb.basePivot);
+  const index = buildFinger(handPivot, -0.407, 0.39, 0, 0.143, 1.01, skin, nailMat, ink);
+  const middle = buildFinger(handPivot, -0.13, 0.435, 0.01, 0.145, 1.1, skin, nailMat, ink);
+  const ring = buildFinger(handPivot, 0.145, 0.41, 0, 0.139, 1, skin, nailMat, ink);
+  const pinky = buildFinger(handPivot, 0.394, 0.34, 0, 0.122, 0.84, skin, nailMat, ink);
+  const thumb = buildFinger(handPivot, -0.4, -0.23, 0.19, 0.171, 0.8, skin, nailMat, ink, true);
 
   const state = {
     pose: 'fist',
@@ -215,27 +256,12 @@ export function createHandRig({ accentColor = 0xf5b82e, mirrored = false } = {})
     handPivot.rotation.z = p.handRoll;
     handPivot.rotation.y = p.handYaw + Math.sin(t * 1.4) * 0.05;
 
-    const breathe = state.pose === 'fist' ? 0 : Math.sin(t * 2.4) * 0.03;
-
-    index.basePivot.rotation.x = p.indexCurl + breathe;
-    index.midPivot.rotation.x = p.indexCurl * 0.92;
-    index.basePivot.rotation.z = p.indexSpread;
-
-    middle.basePivot.rotation.x = p.middleCurl + breathe;
-    middle.midPivot.rotation.x = p.middleCurl * 0.92;
-    middle.basePivot.rotation.z = p.middleSpread;
-
-    ring.basePivot.rotation.x = p.ringCurl + breathe;
-    ring.midPivot.rotation.x = p.ringCurl * 0.92;
-    ring.basePivot.rotation.z = p.ringSpread;
-
-    pinky.basePivot.rotation.x = p.pinkyCurl + breathe;
-    pinky.midPivot.rotation.x = p.pinkyCurl * 0.92;
-    pinky.basePivot.rotation.z = p.pinkySpread;
-
-    thumb.basePivot.rotation.z = p.thumbSpread;
-    thumb.basePivot.rotation.x = p.thumbPitch;
-    thumb.midPivot.rotation.z = p.thumbCurl * 0.68;
+    index(p.indexCurl, p.indexSpread);
+    middle(p.middleCurl, p.middleSpread);
+    ring(p.ringCurl, p.ringSpread);
+    pinky(p.pinkyCurl, p.pinkySpread);
+    const tuck = THREE.MathUtils.smoothstep(-p.thumbSpread, 0, 0.65);
+    thumb(p.thumbCurl, p.thumbSpread - tuck * 0.4, p.thumbPitch + tuck * 0.17);
   }
 
   function setPose(pose, { pop = false } = {}) {
@@ -257,31 +283,24 @@ export function createHandRig({ accentColor = 0xf5b82e, mirrored = false } = {})
     state.shaking = Boolean(shaking);
   }
 
-  function update(dt, elapsed) {
-    const speed = 15;
-    for (const key of Object.keys(state.current)) {
-      state.current[key] = damp(state.current[key], state.target[key], speed, dt);
+  function update(dt, elapsed, motion = 1) {
+    for (const key in state.current) {
+      state.current[key] = motion ? damp(state.current[key], state.target[key], 18, dt) : state.target[key];
     }
-
-    if (state.popPulse > 0) {
-      state.popPulse = Math.max(0, state.popPulse - dt * 4.5);
-    }
-
-    const scaleBoost = 1 + Math.sin(state.popPulse * Math.PI) * 0.16;
-    root.scale.setScalar(scaleBoost);
-
-    if (state.shaking) {
-      state.shakePhase += dt * 26;
-      handPivot.position.y = Math.sin(state.shakePhase) * 0.36;
-      handPivot.rotation.x = Math.sin(state.shakePhase) * 0.25;
-    } else {
-      handPivot.position.y = damp(handPivot.position.y, Math.sin(elapsed * 2.1 + (mirrored ? 1.4 : 0)) * 0.08, 10, dt);
-      handPivot.rotation.x = damp(handPivot.rotation.x, 0, 12, dt);
-    }
-
-    const targetGlow = state.lockedGlow ? 1.85 : 0.45;
-    glowRingMat.emissiveIntensity = damp(glowRingMat.emissiveIntensity, targetGlow, 10, dt);
-
+    state.popPulse = Math.max(0, state.popPulse - dt * 3.2);
+    const pop = Math.sin(state.popPulse * Math.PI) * motion;
+    root.scale.setScalar(1 + pop * 0.08);
+    state.shakePhase = Math.min(1, state.shakePhase + dt / 0.36);
+    const beat = state.shaking ? Math.sin(state.shakePhase * Math.PI * 4) : 0;
+    const idle = Math.sin(elapsed * 2.1 + (mirrored ? 1.4 : 0)) * 0.055;
+    handPivot.position.set(
+      motion * (beat * 0.08 + pop * 0.13),
+      motion * (idle + beat * 0.22 + pop * 0.09),
+      motion * (pop * 0.35 - Math.abs(beat) * 0.14),
+    );
+    handPivot.rotation.x = motion * (beat * 0.32 - pop * 0.13);
+    glowRingMat.emissiveIntensity = damp(glowRingMat.emissiveIntensity,
+      state.lockedGlow ? 1.85 : 0.45 + pop * 1.6, 12, dt);
     applyPoseAngles(state.current, elapsed);
   }
 
@@ -291,8 +310,9 @@ export function createHandRig({ accentColor = 0xf5b82e, mirrored = false } = {})
         obj.geometry?.dispose();
       }
     });
-    skinMat.dispose();
-    palmShadeMat.dispose();
+    skin.dispose();
+    ink.dispose();
+    creaseMat.dispose();
     nailMat.dispose();
     cuffMat.dispose();
     glowRingMat.dispose();

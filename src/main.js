@@ -133,7 +133,7 @@ function renderTopBar(vm) {
       <div class="topbar-actions">
         ${backBtn}
         <button class="icon-btn" data-action="toggle-motion" title="Toggle 3D motion intensity">${motionLabel}</button>
-        <button class="icon-btn" data-action="open-rules">📖 Rules</button>
+        <button class="icon-btn" data-action="open-rules" aria-label="Rules">📖<span> Rules</span></button>
         <button class="icon-btn" data-action="toggle-mute" aria-label="Toggle sound">${muteLabel}</button>
       </div>
     </header>
@@ -158,10 +158,9 @@ function renderHome(vm) {
   return `
     <section class="hero-header motion-enter">
       <div class="hero-kicker">✋ 3D Floodlit Pitch · Numbers 1 to 6</div>
-      <h1 class="hero-title">Classic <span>Odd or Even</span> Hand Cricket</h1>
+      <h1 class="hero-title"><span>Odd or Even</span> Hand Cricket</h1>
       <p class="hero-sub">
-        Create a 2-player PvP room, share your 5-letter code, toss the 3D coin, and throw fingers 1–6
-        to smash sixes or shatter your opponent's stumps.
+        Share a room code with a friend or play solo. Score runs with your fingers. Match the batter’s number to take a wicket.
       </p>
       ${inviteNotice}
     </section>
@@ -188,7 +187,7 @@ function renderHome(vm) {
           <div class="field">
             <label for="wickets-select">Wickets</label>
             <select id="wickets-select" class="select" data-input="wickets">
-              <option value="1" ${ui.wickets === 1 ? 'selected' : ''}>1 Wkt (Classic)</option>
+              <option value="1" ${ui.wickets === 1 ? 'selected' : ''}>1 Wicket</option>
               <option value="3" ${ui.wickets === 3 ? 'selected' : ''}>3 Wickets</option>
               <option value="5" ${ui.wickets === 5 ? 'selected' : ''}>5 Wickets</option>
             </select>
@@ -197,8 +196,8 @@ function renderHome(vm) {
             <label for="clock-select">Shot Clock</label>
             <select id="clock-select" class="select" data-input="turn-seconds">
               <option value="0" ${ui.turnSeconds === 0 ? 'selected' : ''}>No Timer</option>
-              <option value="15" ${ui.turnSeconds === 15 ? 'selected' : ''}>15s Blitz</option>
-              <option value="25" ${ui.turnSeconds === 25 ? 'selected' : ''}>25s Standard</option>
+              <option value="15" ${ui.turnSeconds === 15 ? 'selected' : ''}>15 seconds</option>
+              <option value="25" ${ui.turnSeconds === 25 ? 'selected' : ''}>25 seconds</option>
             </select>
           </div>
         </div>
@@ -343,7 +342,7 @@ function renderScoreboard(vm) {
           <div class="score-meta">Match #${m.matchNumber} · ${m.settings.wickets} Wkt</div>
         </div>
         <div class="score-center">
-          <div class="target-box">🪙 ODD OR EVEN TOSS</div>
+          <div class="target-box">🪙 TOSS</div>
           ${formatTransportPill(vm)}
         </div>
         <div class="score-side right">
@@ -501,7 +500,7 @@ function renderArenaOverlayHtml(vm) {
       ? `🏏 ${escapeHtml(m.players[vm.mySide].name)}`
       : m.bowlingSide === vm.mySide
         ? `⚾ ${escapeHtml(m.players[vm.mySide].name)}`
-        : `${escapeHtml(m.players[vm.mySide].name)} (You)`;
+        : escapeHtml(m.players[vm.mySide].name);
   const oppLabel =
     m.battingSide === vm.opponentSide
       ? `🏏 ${escapeHtml(m.players[vm.opponentSide].name)}`
@@ -520,7 +519,7 @@ function renderArenaOverlayHtml(vm) {
     m.lastEvent?.commentary ||
     (m.phase === PHASES.TOSS_CALL
       ? 'Call Odd or Even to spin the toss coin!'
-      : 'Pick 1–6 simultaneously — drag stage to tilt 3D view');
+      : 'Both players pick 1–6 at the same time');
 
   return `
     <div class="hud-top-row">
@@ -557,7 +556,7 @@ function renderActionPanel(vm) {
       <section class="action-panel ${isMyCall ? 'turn-live' : ''}">
         <div class="action-header">
           <div class="action-title">
-            ${isMyCall ? '🪙 Your Call: Pick Odd or Even!' : `🪙 Waiting for ${escapeHtml(m.players[m.toss.caller].name)} to call Odd or Even...`}
+            ${isMyCall ? '🪙 Call odd or even' : `🪙 Waiting for ${escapeHtml(m.players[m.toss.caller].name)} to call Odd or Even...`}
           </div>
           ${clockBadge}
         </div>
@@ -688,10 +687,10 @@ function renderActionPanel(vm) {
   const isTossThrow = m.phase === PHASES.TOSS_THROW;
   const amBatting = m.battingSide === vm.mySide;
   const promptTitle = isTossThrow
-    ? `🪙 Toss Throw (${m.toss.caller === vm.mySide ? `You called ${m.toss.call}` : `${escapeHtml(m.players[m.toss.caller].name)} called ${m.toss.call}`}) — Pick 1 to 6`
+    ? `🪙 ${m.toss.caller === vm.mySide ? `You called ${m.toss.call}` : `${escapeHtml(m.players[m.toss.caller].name)} called ${m.toss.call}`} · Pick 1–6`
     : amBatting
-      ? '🏏 Your Bat! Pick 1–6 to score runs'
-      : '⚾ Your Bowl! Pick 1–6 to trap a wicket';
+      ? '🏏 Batting · Pick your runs'
+      : '⚾ Bowling · Match to take a wicket';
 
   const buttons = NUMBERS.map((num) => {
     const selected = vm.localLocked && vm.localPickValue === num;
@@ -705,7 +704,7 @@ function renderActionPanel(vm) {
       >
         ${renderHandSvg(num, { size: 42 })}
         <span class="num-digit">${num}</span>
-        <span class="num-caption">${isTossThrow ? 'Throw' : amBatting ? `+${num} runs` : `Trap ${num}`}</span>
+        <span class="num-caption">${isTossThrow ? 'Throw' : amBatting ? `+${num} run${num === 1 ? '' : 's'}` : `Trap ${num}`}</span>
       </button>
     `;
   }).join('');
@@ -716,7 +715,7 @@ function renderActionPanel(vm) {
         <div class="action-title">${promptTitle}</div>
         <div style="display:flex;align-items:center;gap:8px">
           ${clockBadge}
-          <span class="pill">Keys 1–6</span>
+          <span class="pill key-hint">Keys 1–6</span>
         </div>
       </div>
       <div class="number-grid">${buttons}</div>
@@ -750,7 +749,7 @@ function renderMatchFooter(vm) {
   const emotesHtml = emotes
     .map(
       (e) =>
-        `<button class="emote-btn" data-action="emote" data-emoji="${e.emoji}" data-label="${e.label}">${e.emoji} ${e.label}</button>`,
+        `<button class="emote-btn" data-action="emote" data-emoji="${e.emoji}" data-label="${e.label}" aria-label="${e.label}">${e.emoji}<span> ${e.label}</span></button>`,
     )
     .join('');
 

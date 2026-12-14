@@ -1,5 +1,7 @@
 import * as THREE from 'three';
+import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import {
+  createStandTexture,
   createPitchTexture,
   createCoinFaceTexture,
   createCricketBallTexture,
@@ -34,6 +36,8 @@ export class Stadium3DStage {
     this.dragStart = { x: 0, y: 0 };
 
     this.cameraShake = 0;
+    this.targetPos = new THREE.Vector3();
+    this.targetLook = new THREE.Vector3();
     this.camPosCurrent = new THREE.Vector3(0, 7.5, 14.5);
     this.camLookCurrent = new THREE.Vector3(0, 1.4, 0);
 
@@ -42,10 +46,9 @@ export class Stadium3DStage {
       visible: false,
       flipping: false,
       elapsed: 0,
-      duration: 1.35,
+      duration: 0.56,
       startRotX: 0,
       targetRotX: 0,
-      baseY: 1.9,
       winnerParity: 'ODD',
     };
 
@@ -56,12 +59,6 @@ export class Stadium3DStage {
       kind: 'runs', // 'runs' | 'four' | 'six' | 'out'
       runs: 1,
       hitDone: false,
-    };
-
-    this.batSwing = {
-      active: false,
-      elapsed: 0,
-      duration: 0.45,
     };
 
     this.stumpPhysics = {
@@ -96,8 +93,8 @@ export class Stadium3DStage {
     this.renderer.domElement.className = 'stadium-3d-canvas';
 
     this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color(0x06110c);
-    this.scene.fog = new THREE.FogExp2(0x06110c, 0.017);
+    this.scene.background = new THREE.Color(0x142746);
+    this.scene.fog = new THREE.FogExp2(0x142746, 0.012);
 
     this.camera = new THREE.PerspectiveCamera(44, 16 / 9, 0.1, 160);
     this.camera.position.copy(this.camPosCurrent);
@@ -118,11 +115,11 @@ export class Stadium3DStage {
   }
 
   _buildLights() {
-    const hemi = new THREE.HemisphereLight(0xa7f3d0, 0x0b1f15, 0.9);
+    const hemi = new THREE.HemisphereLight(0xd8eaff, 0x66546e, 1.25);
     this.scene.add(hemi);
 
-    const keyLight = new THREE.DirectionalLight(0xfff5dc, 2.6);
-    keyLight.position.set(8, 16, 10);
+    const keyLight = new THREE.DirectionalLight(0xfff5dc, 2.05);
+    keyLight.position.set(4, 16, 8);
     keyLight.castShadow = true;
     keyLight.shadow.mapSize.set(1024, 1024);
     keyLight.shadow.camera.near = 2;
@@ -134,16 +131,16 @@ export class Stadium3DStage {
     keyLight.shadow.normalBias = 0.03;
     this.scene.add(keyLight);
 
-    const rimLeft = new THREE.PointLight(0xf5b82e, 45, 25, 2);
+    const rimLeft = new THREE.PointLight(0xf5b82e, 32, 25, 2);
     rimLeft.position.set(-5, 4.5, 3);
     this.scene.add(rimLeft);
 
-    const rimRight = new THREE.PointLight(0x38bdf8, 45, 25, 2);
+    const rimRight = new THREE.PointLight(0x38bdf8, 32, 25, 2);
     rimRight.position.set(5, 4.5, 3);
     this.scene.add(rimRight);
 
     this.flashLight = new THREE.PointLight(0x22c55e, 0, 22, 2);
-    this.flashLight.position.set(0, 3.8, 1.5);
+    this.flashLight.position.set(0, 3.8, 0);
     this.scene.add(this.flashLight);
   }
 
@@ -163,7 +160,7 @@ export class Stadium3DStage {
 
     // Boundary rope ring
     const boundary = new THREE.Mesh(
-      new THREE.TorusGeometry(20.5, 0.18, 10, 80),
+      new THREE.TorusGeometry(20.5, 0.065, 10, 80),
       new THREE.MeshStandardMaterial({
         color: 0xf5b82e,
         emissive: 0xf5b82e,
@@ -175,82 +172,61 @@ export class Stadium3DStage {
     boundary.position.y = 0.12;
     this.scene.add(boundary);
 
-    // Stadium tiered stands bowl
-    const bowlMat = new THREE.MeshStandardMaterial({
-      color: 0x0d1c16,
-      roughness: 0.9,
-      metalness: 0.1,
-      side: THREE.DoubleSide,
-    });
-    const stands = new THREE.Mesh(new THREE.CylinderGeometry(32, 23, 8.5, 48, 1, true), bowlMat);
-    stands.position.y = 4.0;
+    const stands = new THREE.Mesh(
+      new THREE.CylinderGeometry(28, 22, 5.4, 96, 1, true),
+      new THREE.MeshBasicMaterial({ map: createStandTexture(), side: THREE.BackSide, toneMapped: false }),
+    );
+    stands.position.y = 2.65;
     this.scene.add(stands);
 
-    // Instanced glowing stadium crowd camera flashes / fans around stands
-    const fanCount = 240;
-    this.crowdInstanced = new THREE.InstancedMesh(
-      new THREE.SphereGeometry(0.16, 6, 6),
-      new THREE.MeshBasicMaterial({ color: 0xffffff }),
-      fanCount,
+    const glow = createSoftGlowTexture();
+    const mastMat = new THREE.MeshStandardMaterial({ color: 0x395377 });
+    const bulbs = new THREE.InstancedMesh(
+      new THREE.SphereGeometry(0.14, 8, 6), new THREE.MeshBasicMaterial({ color: 0xffffff }), 8 * 36,
     );
-    this.crowdBase = [];
-    const color = new THREE.Color();
-    for (let i = 0; i < fanCount; i += 1) {
-      const angle = (i / fanCount) * Math.PI * 2 + (i % 3) * 0.17;
-      const tier = i % 4;
-      const r = 24.2 + tier * 1.85;
-      const y = 1.1 + tier * 1.55 + Math.random() * 0.4;
-      this.crowdBase.push({ angle, r, y, phase: Math.random() * Math.PI * 2 });
-      this.dummy.position.set(Math.cos(angle) * r, y, Math.sin(angle) * r);
-      this.dummy.scale.setScalar(0.8);
-      this.dummy.updateMatrix();
-      this.crowdInstanced.setMatrixAt(i, this.dummy.matrix);
-
-      const palette = [0xf5b82e, 0x22c55e, 0x38bdf8, 0xf8fafc];
-      color.setHex(palette[i % palette.length]);
-      this.crowdInstanced.setColorAt(i, color);
-    }
-    this.crowdInstanced.instanceMatrix.needsUpdate = true;
-    if (this.crowdInstanced.instanceColor) this.crowdInstanced.instanceColor.needsUpdate = true;
-    this.scene.add(this.crowdInstanced);
-
-    // 4 Stadium Floodlight Towers
-    const glowTex = createSoftGlowTexture();
-    const poleMat = new THREE.MeshStandardMaterial({ color: 0x334155, metalness: 0.7, roughness: 0.35 });
-    const headMat = new THREE.MeshBasicMaterial({ color: 0xfff8dc });
-    const towerAngles = [Math.PI * 0.22, Math.PI * 0.78, Math.PI * 1.22, Math.PI * 1.78];
-
-    towerAngles.forEach((ang) => {
+    this.scene.add(bulbs);
+    const matrix = new THREE.Matrix4();
+    for (let i = 0; i < 8; i++) {
+      const angle = (i + 0.5) * Math.PI / 4;
       const tower = new THREE.Group();
-      const tx = Math.cos(ang) * 28;
-      const tz = Math.sin(ang) * 28;
-      tower.position.set(tx, 0, tz);
-      tower.lookAt(0, 8, 0);
-
-      const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.48, 17, 10), poleMat);
-      mast.position.y = 8.5;
-      tower.add(mast);
-
-      const bank = new THREE.Mesh(new THREE.BoxGeometry(3.6, 1.5, 0.35), headMat);
-      bank.position.y = 17.2;
-      tower.add(bank);
-
-      const halo = new THREE.Sprite(
-        new THREE.SpriteMaterial({
-          map: glowTex,
-          color: 0xfff2c2,
-          transparent: true,
-          opacity: 0.42,
-          blending: THREE.AdditiveBlending,
-          depthWrite: false,
-        }),
-      );
-      halo.position.y = 17.2;
-      halo.scale.set(11, 11, 1);
-      tower.add(halo);
-
+      tower.position.set(Math.sin(angle) * 28, 0, Math.cos(angle) * 28);
+      tower.rotation.y = angle + Math.PI;
+      const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.28, 7, 8), mastMat);
+      mast.position.y = 3.5;
+      const bank = new THREE.Mesh(new THREE.BoxGeometry(3.65, 1.6, 0.2), mastMat);
+      bank.position.y = 6.95;
+      tower.add(mast, bank);
+      tower.updateMatrix();
+      for (let j = 0; j < 36; j++) {
+        matrix.makeTranslation((j % 9 - 4) * 0.39, 6.38 + Math.floor(j / 9) * 0.38, 0.13);
+        bulbs.setMatrixAt(i * 36 + j, matrix.premultiply(tower.matrix));
+      }
+      for (const size of [5, 14]) {
+        const halo = new THREE.Sprite(new THREE.SpriteMaterial({
+          map: glow, color: 0x90dfff, opacity: size === 5 ? 0.85 : 0.32,
+          blending: THREE.AdditiveBlending, depthWrite: false,
+        }));
+        halo.position.set(0, 6.95, 1.1);
+        halo.scale.set(size, size * 0.74, 1);
+        tower.add(halo);
+      }
       this.scene.add(tower);
+    }
+
+    this.crowdInstanced = new THREE.InstancedMesh(
+      new THREE.PlaneGeometry(1, 1),
+      new THREE.MeshBasicMaterial({ map: glow, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false }),
+      320,
+    );
+    this.crowdBase = Array.from({ length: 320 }, (_, i) => {
+      const angle = i * 2.4;
+      const y = 0.9 + Math.random() * 3.9;
+      const r = 21.7 + y * 1.1;
+      return { x: Math.sin(angle) * r, y, z: Math.cos(angle) * r, angle, phase: Math.random() * 6.28 };
     });
+    this.crowdInstanced.frustumCulled = false;
+    this.crowdInstanced.count = 0;
+    this.scene.add(this.crowdInstanced);
   }
 
   _buildWicketsAndBat() {
@@ -301,12 +277,19 @@ export class Stadium3DStage {
     this.scene.add(this.batPivot);
 
     const willowMat = new THREE.MeshStandardMaterial({ color: 0xe8c589, roughness: 0.45, metalness: 0.05 });
-    const gripMat = new THREE.MeshStandardMaterial({ color: 0x22c55e, roughness: 0.7 });
+    const gripMat = new THREE.MeshStandardMaterial({ color: 0x036452, roughness: 0.7 });
 
-    const blade = new THREE.Mesh(new THREE.BoxGeometry(0.32, 1.28, 0.11), willowMat);
+    const blade = new THREE.Mesh(new RoundedBoxGeometry(0.36, 1.28, 0.14, 2, 0.05), willowMat);
     blade.position.y = -0.82;
     blade.castShadow = true;
     this.batPivot.add(blade);
+    const label = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.36, 0.145), gripMat);
+    label.position.y = -0.48;
+    this.batPivot.add(label);
+    const stripe = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.055, 0.15), bailMat);
+    stripe.position.y = -0.55;
+    stripe.rotation.z = 0.25;
+    this.batPivot.add(stripe);
 
     const handle = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.05, 0.56, 12), gripMat);
     handle.position.y = 0.05;
@@ -326,6 +309,20 @@ export class Stadium3DStage {
     this.cricketBall.castShadow = true;
     this.cricketBall.position.set(0, 1.15, 0.2);
     this.scene.add(this.cricketBall);
+    this.trail = new THREE.InstancedMesh(
+      new THREE.SphereGeometry(1, 8, 6),
+      new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.14, blending: THREE.AdditiveBlending, depthWrite: false }),
+      20,
+    );
+    this.trail.frustumCulled = false;
+    this.trail.count = 0;
+    this.scene.add(this.trail);
+    this.ballShadow = new THREE.Mesh(
+      new THREE.PlaneGeometry(1, 1),
+      new THREE.MeshBasicMaterial({ map: createSoftGlowTexture(), transparent: true, color: 0x110915, depthWrite: false }),
+    );
+    this.ballShadow.rotation.x = -Math.PI / 2;
+    this.scene.add(this.ballShadow);
   }
 
   _buildCoin() {
@@ -351,12 +348,12 @@ export class Stadium3DStage {
     });
     const topMat = new THREE.MeshStandardMaterial({
       map: oddTex,
-      metalness: 0.55,
+      metalness: 0.16,
       roughness: 0.26,
     });
     const botMat = new THREE.MeshStandardMaterial({
       map: evenTex,
-      metalness: 0.55,
+      metalness: 0.16,
       roughness: 0.26,
     });
 
@@ -368,11 +365,12 @@ export class Stadium3DStage {
       new THREE.CylinderGeometry(0.86, 0.86, 0.12, 48),
       [sideMat, topMat, botMat],
     );
+    this.coinMesh.rotation.set(1.35, Math.PI / 2, 0);
     this.coinMesh.castShadow = true;
     this.coinGroup.add(this.coinMesh);
 
     const edgeRim = new THREE.Mesh(
-      new THREE.TorusGeometry(0.86, 0.055, 12, 48),
+      new THREE.TorusGeometry(0.86, 0.065, 12, 48),
       sideMat,
     );
     edgeRim.rotation.x = Math.PI / 2;
@@ -397,15 +395,15 @@ export class Stadium3DStage {
   _buildParticlePool() {
     const poolSize = 140;
     this.particleInstanced = new THREE.InstancedMesh(
-      new THREE.OctahedronGeometry(0.11, 0),
+      new THREE.OctahedronGeometry(0.052, 0),
       new THREE.MeshBasicMaterial({ color: 0xffffff }),
       poolSize,
     );
     this.particleInstanced.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
 
-    const zeroMat = new THREE.Matrix4().makeScale(0, 0, 0);
+    this.zeroMat = new THREE.Matrix4().makeScale(0, 0, 0);
     for (let i = 0; i < poolSize; i += 1) {
-      this.particleInstanced.setMatrixAt(i, zeroMat);
+      this.particleInstanced.setMatrixAt(i, this.zeroMat);
       this.particles.push({
         active: false,
         pos: new THREE.Vector3(),
@@ -416,10 +414,12 @@ export class Stadium3DStage {
         color: new THREE.Color(0xf5b82e),
       });
     }
+    this.particleInstanced.frustumCulled = false;
     this.scene.add(this.particleInstanced);
   }
 
   _spawnBurst({ origin, count = 36, colors = [0xf5b82e, 0x22c55e, 0xffffff], speed = 7.5 }) {
+    if (!this.motionScale) return;
     let spawned = 0;
     for (const p of this.particles) {
       if (p.active) continue;
@@ -494,14 +494,21 @@ export class Stadium3DStage {
     const width = Math.max(1, this.hostContainer.clientWidth);
     const height = Math.max(1, this.hostContainer.clientHeight);
     this.camera.aspect = width / height;
-    // Widen FOV gently on narrow portrait screens so both hands stay framed cleanly
-    this.camera.fov = width < 520 ? 54 : 44;
+    const halfHeight = Math.max(0.32, 0.6 / this.camera.aspect);
+    this.camera.fov = this.hostContainer.id === 'arena-3d-slot'
+      ? THREE.MathUtils.radToDeg(2 * Math.atan(halfHeight))
+      : 44;
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(width, height, false);
   }
 
   setMotionEnabled(enabled) {
-    this.motionScale = enabled ? 1 : 0.2;
+    this.motionScale = enabled && !this.reducedMotion ? 1 : 0;
+    if (!this.motionScale && this.supported) {
+      this.flashLight.intensity = 0;
+      this._resetStumpsImmediate();
+      for (const p of this.particles) p.life = p.maxLife;
+    }
   }
 
   /**
@@ -513,14 +520,22 @@ export class Stadium3DStage {
     if (vm.screen !== 'MATCH' || !vm.match) {
       this.sceneMode = vm.screen === 'ROOM_LOBBY' ? 'LOBBY' : 'HOME';
       this.coinState.visible = false;
+      this.coinState.flipping = false;
       this.coinGroup.visible = false;
       this.leftHand.group.visible = false;
       this.rightHand.group.visible = false;
+      this.stumpsGroup.visible = true;
+      this.cricketBall.visible = true;
+      this.ballFlight.active = false;
       this.batPivot.visible = true;
       this._resetStumpsImmediate();
       return;
     }
 
+    if (this.sceneMode === 'HOME' || this.sceneMode === 'LOBBY') {
+      this.camPosCurrent.set(0, 3.2, this.motionScale ? 9 : 7.6);
+      this.camLookCurrent.set(0, 1.58, 0.2);
+    }
     const m = vm.match;
     const phase = m.phase;
     this.leftHand.group.visible = true;
@@ -532,15 +547,20 @@ export class Stadium3DStage {
 
     // Coin visibility during toss & bat/bowl reveal
     if (isTossFlow) {
+      this.ballFlight.active = false;
       this.coinState.visible = true;
       this.coinGroup.visible = true;
     } else {
       this.coinState.visible = false;
+      this.coinState.flipping = false;
       this.coinGroup.visible = false;
     }
 
     // Bat visible during innings
+    this.stumpsGroup.visible = !isTossFlow;
     this.batPivot.visible = !isTossFlow;
+    this.cricketBall.visible = !isTossFlow && this.ballFlight.active;
+    if (phase === 'TOSS_CALL') this.coinMesh.rotation.x = 1.35;
 
     // Hands poses & lock/shake state
     this.leftHand.setLocked(vm.localLocked);
@@ -579,10 +599,9 @@ export class Stadium3DStage {
     this.coinState.elapsed = 0;
     this.coinState.winnerParity = parity;
     this.coinState.startRotX = this.coinMesh.rotation.x;
-    // Land facing slightly tilted toward camera: ODD = +Y face up (0.55 rad), EVEN = -Y face up (PI + 0.55 rad)
-    const landTilt = parity === 'ODD' ? 0.55 : Math.PI + 0.55;
+    const landTilt = parity === 'ODD' ? 1.35 : Math.PI + 1.35;
     const baseTurns = Math.ceil(this.coinState.startRotX / (Math.PI * 2)) * (Math.PI * 2);
-    this.coinState.targetRotX = baseTurns + Math.PI * 6 + landTilt;
+    this.coinState.targetRotX = baseTurns + Math.PI * 2 + landTilt;
   }
 
   /**
@@ -597,25 +616,9 @@ export class Stadium3DStage {
     this.ballFlight.hitDone = false;
     this.ballFlight.runs = runsScored;
 
-    if (isOut) {
-      this.ballFlight.kind = 'out';
-      this.ballFlight.duration = 0.85;
-    } else if (runsScored >= 6) {
-      this.ballFlight.kind = 'six';
-      this.ballFlight.duration = 1.25;
-      this.batSwing.active = true;
-      this.batSwing.elapsed = 0;
-    } else if (runsScored >= 4) {
-      this.ballFlight.kind = 'four';
-      this.ballFlight.duration = 1.05;
-      this.batSwing.active = true;
-      this.batSwing.elapsed = 0;
-    } else {
-      this.ballFlight.kind = 'runs';
-      this.ballFlight.duration = 0.85;
-      this.batSwing.active = true;
-      this.batSwing.elapsed = 0;
-    }
+    this.ballFlight.kind = isOut ? 'out' : runsScored === 6 ? 'six' : runsScored === 4 ? 'four' : 'runs';
+    this.ballFlight.duration = isOut ? 0.92 : runsScored === 6 ? 1.16 : 1;
+    this.trail.material.color.setHex(isOut ? 0xff4235 : runsScored === 6 ? 0xffc12e : 0x93fff1);
   }
 
   triggerVictoryFireworks() {
@@ -656,7 +659,7 @@ export class Stadium3DStage {
   _updateCoin(dt, elapsed) {
     if (!this.coinState.visible) return;
     if (this.coinState.flipping) {
-      this.coinState.elapsed += dt;
+      this.coinState.elapsed += this.motionScale ? dt : this.coinState.duration;
       const t = Math.min(1, this.coinState.elapsed / this.coinState.duration);
       // Smooth ease-out rotation + parabolic vertical launch
       const eased = 1 - Math.pow(1 - t, 3);
@@ -666,11 +669,11 @@ export class Stadium3DStage {
         eased,
       );
       this.coinMesh.rotation.z = Math.sin(t * Math.PI * 2) * 0.25;
-      this.coinGroup.position.y = 1.85 + Math.sin(t * Math.PI) * 3.1;
+      this.coinGroup.position.y = 1.85 + 4 * t * (1 - t) * 0.95 * this.motionScale;
       if (t >= 1) {
         this.coinState.flipping = false;
         this.flashLight.color.setHex(this.coinState.winnerParity === 'ODD' ? 0xf5b82e : 0x38bdf8);
-        this.flashLight.intensity = 70;
+        this.flashLight.intensity = 28 * this.motionScale;
         this._spawnBurst({
           origin: new THREE.Vector3(0, 2.0, 0.35),
           count: 34,
@@ -680,105 +683,87 @@ export class Stadium3DStage {
       }
     } else {
       this.coinGroup.position.y = 1.85 + Math.sin(elapsed * 2.6) * 0.14 * this.motionScale;
-      this.coinMesh.rotation.y += dt * 1.15 * this.motionScale;
+      this.coinGroup.rotation.y = Math.sin(elapsed * 1.7) * 0.24 * this.motionScale;
       this.coinMesh.rotation.z = damp(this.coinMesh.rotation.z, 0, 8, dt);
     }
   }
 
+  _ballPosition(time, pos) {
+    const { kind, runs, duration } = this.ballFlight;
+    const out = kind === 'out';
+    const contact = out ? 0.4 : 0.32;
+    if (time <= contact) {
+      const t = time / contact;
+      // Pitch bounce, then rise into the blade or middle stump.
+      const h = t < 0.6 ? 1.25 * (1 - (t / 0.6) ** 2) : 0.6 * (1 - ((1 - t) / 0.4) ** 2);
+      return pos.set(0.45 * (1 - t), 0.22 + h, THREE.MathUtils.lerp(3.6, out ? -1.4 : -0.35, t));
+    }
+    const progress = (time - contact) / (duration - contact);
+    const t = out ? progress : progress * (0.38 + 0.62 * progress);
+    if (out) return pos.set(1.9 * t, 0.82 + 1.8 * t - 2.4 * t * t, -1.4 - 4 * t);
+    const six = kind === 'six';
+    const side = runs % 2 ? -1 : 1;
+    const distance = six || kind === 'four' ? 21 : 8 + runs;
+    const height = six ? 6.6 : kind === 'four' ? 0.55 : 1.65;
+    return pos.set(side * distance * t * 0.93, 0.82 - 0.6 * t + height * 4 * t * (1 - t), -0.35 + t * 3);
+  }
+
   _updateBallAndBat(dt, elapsed) {
-    // Bat swing animation
-    if (this.batSwing.active) {
-      this.batSwing.elapsed += dt;
-      const p = Math.min(1, this.batSwing.elapsed / this.batSwing.duration);
-      const swingAngle = Math.sin(p * Math.PI) * 1.65;
-      this.batPivot.rotation.set(0.25 - swingAngle, 0.3 + swingAngle * 0.4, -0.35);
-      if (p >= 1) this.batSwing.active = false;
-    } else {
-      this.batPivot.rotation.x = damp(this.batPivot.rotation.x, 0.25 + Math.sin(elapsed * 1.8) * 0.05, 8, dt);
-      this.batPivot.rotation.y = damp(this.batPivot.rotation.y, 0.3, 8, dt);
-    }
-
-    // Ball flight
-    if (!this.ballFlight.active) {
-      if (this.sceneMode === 'HOME' || this.sceneMode === 'LOBBY') {
-        const orbitAng = elapsed * 0.75 * this.motionScale;
-        this.cricketBall.position.set(
-          Math.cos(orbitAng) * 2.2,
-          1.25 + Math.sin(elapsed * 2.2) * 0.28,
-          Math.sin(orbitAng) * 2.2,
-        );
-        this.cricketBall.rotation.x += dt * 3.5;
-        this.cricketBall.rotation.y += dt * 2.2;
-      } else {
-        this.cricketBall.position.set(0, 0.23, 2.2);
-        this.cricketBall.rotation.y += dt * 1.2 * this.motionScale;
+    const f = this.ballFlight;
+    const ball = this.cricketBall;
+    const home = this.sceneMode === 'HOME' || this.sceneMode === 'LOBBY';
+    ball.visible = home || (f.active && !!this.motionScale);
+    this.ballShadow.visible = ball.visible;
+    this.trail.count = 0;
+    let swing = 0;
+    if (home) {
+      const a = elapsed * 0.75;
+      ball.position.set(Math.cos(a) * 2.2, 1.25 + Math.sin(elapsed * 2.2) * 0.28, Math.sin(a) * 2.2);
+      ball.rotation.set(elapsed * 3.5, elapsed * 2.2, 0);
+    } else if (f.active) {
+      f.elapsed = Math.min(f.elapsed + dt, f.duration);
+      const out = f.kind === 'out';
+      const contact = out ? 0.4 : 0.32;
+      const t = f.elapsed;
+      if (!out) {
+        const smooth = THREE.MathUtils.smoothstep;
+        swing = (-0.55 * smooth(t, 0, 0.17) + 1.55 * smooth(t, 0.17, 0.32)
+          + 0.86 * smooth(t, 0.32, 0.5) - 1.86 * smooth(t, 0.53, 0.95)) * this.motionScale;
       }
-      return;
-    }
-
-    this.ballFlight.elapsed += dt;
-    const t = Math.min(1, this.ballFlight.elapsed / this.ballFlight.duration);
-    this.cricketBall.rotation.x += dt * 16;
-    this.cricketBall.rotation.z += dt * 10;
-
-    if (this.ballFlight.kind === 'out') {
-      // Delivery straight from far crease -> smashes stumps at t=0.45
-      if (t < 0.45) {
-        const u = t / 0.45;
-        this.cricketBall.position.set(0, 0.3 + Math.sin(u * Math.PI) * 0.85, THREE.MathUtils.lerp(4.2, -1.6, u));
-      } else {
-        if (!this.ballFlight.hitDone) {
-          this.ballFlight.hitDone = true;
-          this.cameraShake = 0.45;
-          this.flashLight.color.setHex(0xef4444);
-          this.flashLight.intensity = 95;
-          this._scatterStumps();
-          this._spawnBurst({
-            origin: new THREE.Vector3(0, 1.1, -1.65),
-            count: 40,
-            colors: [0xef4444, 0xf5b82e, 0xffffff],
-            speed: 8.5,
-          });
+      this._ballPosition(t, ball.position);
+      ball.rotation.set(t * 16, 0, t * 10);
+      if (this.motionScale) {
+        for (let i = 0; i < 20 && t > i * 0.004; i++) {
+          this._ballPosition(t - i * 0.004, this.dummy.position);
+          this.dummy.scale.setScalar(0.19 * (1 - i / 20));
+          this.dummy.updateMatrix();
+          this.trail.setMatrixAt(i, this.dummy.matrix);
+          this.trail.count++;
         }
-        const u = (t - 0.45) / 0.55;
-        this.cricketBall.position.set(u * 1.4, 0.85 * (1 - u) + 0.22, -1.6 - u * 3.8);
+        this.trail.instanceMatrix.needsUpdate = true;
       }
-    } else {
-      // Delivery -> bat strike at t=0.28 -> towering arc / boundary drive
-      if (t < 0.28) {
-        const u = t / 0.28;
-        this.cricketBall.position.set(0, 0.35 + Math.sin(u * Math.PI) * 0.7, THREE.MathUtils.lerp(3.8, -0.6, u));
-      } else {
-        if (!this.ballFlight.hitDone) {
-          this.ballFlight.hitDone = true;
-          const isSix = this.ballFlight.kind === 'six';
-          const isFour = this.ballFlight.kind === 'four';
-          this.cameraShake = isSix ? 0.35 : isFour ? 0.2 : 0.08;
-          if (isSix || isFour) {
-            this.flashLight.color.setHex(isSix ? 0xf5b82e : 0x22c55e);
-            this.flashLight.intensity = isSix ? 105 : 70;
-            this._spawnBurst({
-              origin: new THREE.Vector3(0, 1.3, -0.6),
-              count: isSix ? 55 : 28,
-              colors: isSix ? [0xf5b82e, 0xffd35c, 0xffffff] : [0x22c55e, 0x86efac, 0xffffff],
-              speed: isSix ? 10 : 7,
-            });
-          }
-        }
-        const u = (t - 0.28) / 0.72;
-        const height = this.ballFlight.kind === 'six' ? 7.8 : this.ballFlight.kind === 'four' ? 1.8 : 1.3;
-        const dist = this.ballFlight.kind === 'six' ? 16 : this.ballFlight.kind === 'four' ? 12 : 6;
-        const side = (this.ballFlight.runs % 2 === 0 ? 1 : -1) * u * 3.2;
-        this.cricketBall.position.set(
-          side,
-          0.4 + Math.sin(u * Math.PI) * height,
-          -0.6 + u * dist,
-        );
+      if (!f.hitDone && t >= contact) {
+        f.hitDone = true;
+        if (out && this.motionScale) this._scatterStumps();
+        const big = out || f.kind === 'six' || f.kind === 'four';
+        this.cameraShake = big ? 0.17 : 0.045;
+        this.flashLight.color.copy(this.trail.material.color);
+        this.flashLight.intensity = this.motionScale * (big ? 48 : 12);
+        this._spawnBurst({
+          origin: this._ballPosition(contact, new THREE.Vector3()),
+          count: big ? 44 : 10,
+          colors: [this.trail.material.color.getHex(), 0xffffff, 0xffbd42],
+          speed: big ? 6.8 : 3.6,
+        });
       }
+      if (t >= f.duration) f.active = false;
     }
-
-    if (t >= 1) {
-      this.ballFlight.active = false;
+    this.batPivot.rotation.set(0.25 - 0.64 * swing + Math.sin(elapsed * 1.8) * 0.03 * (1 - swing),
+      0.3 * (1 - swing), -0.35 + 1.1 * swing);
+    if (ball.visible) {
+      this.ballShadow.position.set(ball.position.x, 0.012, ball.position.z);
+      this.ballShadow.material.opacity = 0.7 / (1 + ball.position.y);
+      this.ballShadow.scale.setScalar(0.75 + ball.position.y * 0.25);
     }
   }
 
@@ -806,7 +791,6 @@ export class Stadium3DStage {
   }
 
   _updateParticles(dt) {
-    const zeroMat = new THREE.Matrix4().makeScale(0, 0, 0);
     let anyUpdated = false;
     this.particles.forEach((p, idx) => {
       if (!p.active) return;
@@ -814,7 +798,7 @@ export class Stadium3DStage {
       p.life += dt;
       if (p.life >= p.maxLife) {
         p.active = false;
-        this.particleInstanced.setMatrixAt(idx, zeroMat);
+        this.particleInstanced.setMatrixAt(idx, this.zeroMat);
         return;
       }
       p.vel.y -= 9.5 * dt;
@@ -824,7 +808,7 @@ export class Stadium3DStage {
       const scale = (1 - p.life / p.maxLife) * 1.1;
       this.dummy.position.copy(p.pos);
       this.dummy.rotation.copy(p.rot);
-      this.dummy.scale.setScalar(scale);
+      this.dummy.scale.set(scale, scale * 1.75, scale);
       this.dummy.updateMatrix();
       this.particleInstanced.setMatrixAt(idx, this.dummy.matrix);
       this.particleInstanced.setColorAt(idx, p.color);
@@ -839,32 +823,30 @@ export class Stadium3DStage {
     this.pointerOffset.x = damp(this.pointerOffset.x, this.pointerTarget.x, 8, dt);
     this.pointerOffset.y = damp(this.pointerOffset.y, this.pointerTarget.y, 8, dt);
 
-    const targetPos = new THREE.Vector3();
-    const targetLook = new THREE.Vector3();
+    const targetPos = this.targetPos;
+    const targetLook = this.targetLook;
 
     if (this.sceneMode === 'HOME' || this.sceneMode === 'LOBBY') {
       const ang = elapsed * 0.14 * this.motionScale + this.pointerOffset.x * 1.4;
       const radius = 15.5;
       targetPos.set(Math.sin(ang) * radius, 6.8 + this.pointerOffset.y * 2.5, Math.cos(ang) * radius);
       targetLook.set(0, 1.3, 0);
-    } else if (this.sceneMode === 'TOSS') {
-      targetPos.set(this.pointerOffset.x * 3.0, 3.0 - this.pointerOffset.y * 1.2, 7.6);
-      targetLook.set(0, 1.65, 0.2);
-    } else if (this.sceneMode === 'VICTORY') {
-      const ang = Math.sin(elapsed * 0.55 * this.motionScale) * 1.4 + this.pointerOffset.x * 2.0;
-      targetPos.set(Math.sin(ang) * 7.8, 3.3 - this.pointerOffset.y * 1.2, Math.cos(ang) * 7.8);
-      targetLook.set(0, 1.4, 0.2);
     } else {
-      targetPos.set(this.pointerOffset.x * 2.8, 2.95 - this.pointerOffset.y * 1.1, 7.45);
-      targetLook.set(0, 1.35, 0.0);
+      const flight = this.ballFlight;
+      const push = flight.active ? Math.sin(Math.PI * flight.elapsed / flight.duration) : 0;
+      const drift = Math.sin(elapsed * 0.65) * (this.sceneMode === 'VICTORY' ? 0.9 : 0.2);
+      targetPos.set(this.pointerOffset.x * 2 + drift * this.motionScale,
+        2.7 - this.pointerOffset.y, 7.6 - push * 0.35 * this.motionScale);
+      targetLook.set(0, 1.58 + push * 0.16 * this.motionScale, 0.2);
     }
 
-    this.camPosCurrent.lerp(targetPos, 1 - Math.exp(-5.5 * dt));
-    this.camLookCurrent.lerp(targetLook, 1 - Math.exp(-6.5 * dt));
+    this.camPosCurrent.lerp(targetPos, this.motionScale ? 1 - Math.exp(-5.5 * dt) : 1);
+    this.camLookCurrent.lerp(targetLook, this.motionScale ? 1 - Math.exp(-6.5 * dt) : 1);
 
     if (this.cameraShake > 0) {
-      this.cameraShake = Math.max(0, this.cameraShake - dt * 1.8);
+      this.cameraShake *= Math.exp(-16 * dt);
     }
+    this.cameraShake *= this.motionScale;
     const shakeX = (Math.random() - 0.5) * this.cameraShake;
     const shakeY = (Math.random() - 0.5) * this.cameraShake;
 
@@ -878,16 +860,17 @@ export class Stadium3DStage {
 
   _tick() {
     this.timer.update();
-    const dt = Math.min(0.05, this.timer.getDelta());
-    const elapsed = this.timer.getElapsed();
+    const dt = Math.min(0.25, this.timer.getDelta());
+    const elapsed = this.timer.getElapsed() * this.motionScale;
 
     // Shimmer crowd lights gently
-    if (this.crowdInstanced && this.motionScale > 0.3) {
+    this.crowdInstanced.count = this.motionScale === 1 ? this.crowdBase.length : 0;
+    if (this.crowdInstanced.count) {
       for (let i = 0; i < this.crowdBase.length; i += 1) {
         const b = this.crowdBase[i];
-        const pulse = 0.65 + 0.45 * Math.sin(elapsed * 2.8 + b.phase);
-        this.dummy.position.set(Math.cos(b.angle) * b.r, b.y, Math.sin(b.angle) * b.r);
-        this.dummy.rotation.set(0, 0, 0);
+        const pulse = 0.1 + 0.72 * Math.pow(Math.max(0, Math.sin(elapsed * 2.8 + b.phase)), 32);
+        this.dummy.position.set(b.x, b.y, b.z);
+        this.dummy.rotation.set(0, b.angle + Math.PI, 0);
         this.dummy.scale.setScalar(pulse);
         this.dummy.updateMatrix();
         this.crowdInstanced.setMatrixAt(i, this.dummy.matrix);
@@ -908,12 +891,15 @@ export class Stadium3DStage {
       });
     }
 
-    this.leftHand.update(dt, elapsed);
-    this.rightHand.update(dt, elapsed);
+    this.leftHand.update(dt, elapsed, this.motionScale);
+    this.rightHand.update(dt, elapsed, this.motionScale);
     this._updateCoin(dt, elapsed);
     this._updateBallAndBat(dt, elapsed);
-    this._updateStumps(dt);
-    this._updateParticles(dt);
+    const steps = Math.max(1, Math.ceil(dt * 60));
+    for (let i = 0; i < steps; i++) {
+      this._updateStumps(dt / steps);
+      this._updateParticles(dt / steps);
+    }
     this._updateCamera(dt, elapsed);
 
     this.renderer.render(this.scene, this.camera);
@@ -923,9 +909,11 @@ export class Stadium3DStage {
     if (!this.supported) return;
     if (this.resizeObserver) this.resizeObserver.disconnect();
     this.renderer.setAnimationLoop(null);
+    this.timer.dispose();
     this.leftHand.dispose();
     this.rightHand.dispose();
     this.scene.traverse((obj) => {
+      if (obj.isInstancedMesh) obj.dispose();
       if (obj.isMesh || obj.isSprite) {
         obj.geometry?.dispose();
         const mats = Array.isArray(obj.material) ? obj.material : [obj.material];

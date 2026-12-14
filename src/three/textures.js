@@ -19,7 +19,7 @@ export function createPitchTexture() {
 
   // Subtle mowed concentric inner ring
   ctx.strokeStyle = 'rgba(255, 255, 255, 0.14)';
-  ctx.lineWidth = 4;
+  ctx.lineWidth = 2;
   ctx.setLineDash([16, 12]);
   ctx.beginPath();
   ctx.arc(512, 512, 340, 0, Math.PI * 2);
@@ -27,10 +27,10 @@ export function createPitchTexture() {
   ctx.setLineDash([]);
 
   // Center 22-yard cricket pitch strip
-  const pitchX = 432;
-  const pitchY = 230;
-  const pitchW = 160;
-  const pitchH = 564;
+  const pitchX = 460;
+  const pitchY = 430;
+  const pitchW = 104;
+  const pitchH = 364;
 
   const pitchGrad = ctx.createLinearGradient(pitchX, pitchY, pitchX + pitchW, pitchY);
   pitchGrad.addColorStop(0, '#a8875a');
@@ -42,15 +42,22 @@ export function createPitchTexture() {
   // Pitch wear / footmarks near creases
   ctx.fillStyle = 'rgba(110, 82, 46, 0.25)';
   ctx.beginPath();
-  ctx.ellipse(512, 310, 42, 24, 0, 0, Math.PI * 2);
+  ctx.ellipse(512, 493, 42, 24, 0, 0, Math.PI * 2);
   ctx.ellipse(512, 714, 42, 24, 0, 0, Math.PI * 2);
   ctx.fill();
 
+  const turf = ctx.getImageData(0, 0, 1024, 1024);
+  for (let i = 0; i < turf.data.length; i += 4) {
+    const grain = (Math.random() - 0.5) * 38;
+    for (let c = 0; c < 3; c++) turf.data[i + c] += grain;
+  }
+  ctx.putImageData(turf, 0, 0);
+
   // Crisp white crease lines
   ctx.strokeStyle = 'rgba(250, 248, 240, 0.92)';
-  ctx.lineWidth = 4;
+  ctx.lineWidth = 2;
   // Popping creases & bowling creases at both ends
-  for (const baseY of [285, 739]) {
+  for (const baseY of [477, 739]) {
     const dir = baseY < 512 ? 1 : -1;
     // Bowling crease
     ctx.beginPath();
@@ -190,4 +197,54 @@ export function createSoftGlowTexture() {
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
   return tex;
+}
+
+export function createStandTexture() {
+  const canvas = document.createElement('canvas');
+  canvas.width = 2048;
+  canvas.height = 320;
+  const ctx = canvas.getContext('2d');
+  ctx.fillStyle = '#081326';
+  ctx.fillRect(0, 0, 2048, 320);
+  const jerseys = ['#2984aa', '#f6ad50', '#3f507e', '#87bddd', '#3aadb8', '#f16c59'];
+  for (const top of [32, 166]) {
+    for (let row = 0; row < 9; row++) {
+      const y = top + row * 11;
+      ctx.fillStyle = '#203455';
+      ctx.fillRect(0, y, 2048, 2);
+      for (let x = 0; x < 2048; x += 8) {
+        if (x % 256 < 16 || Math.random() < 0.12) continue;
+        const h = y + Math.random() * 4;
+        ctx.globalAlpha = 0.25 + Math.random() * 0.7;
+        ctx.fillStyle = '#e2b092';
+        ctx.fillRect(x + 1, h, 4, 4);
+        ctx.fillStyle = jerseys[Math.floor(Math.random() * jerseys.length)];
+        ctx.fillRect(x, h + 4, 6, 6);
+      }
+      ctx.globalAlpha = 1;
+    }
+  }
+  for (let x = 0; x < 2048; x += 128) {
+    ctx.fillStyle = '#243e5c';
+    ctx.fillRect(x, 0, 122, 16);
+    ctx.fillStyle = '#b9ecff';
+    ctx.fillRect(x + 8, 16, 106, 4);
+    ctx.fillStyle = '#387a96';
+    ctx.fillRect(x, 21, 128, 3);
+    const color = x % 512 < 256 ? '#35e4ce' : '#ffb638';
+    ctx.fillStyle = color;
+    ctx.fillRect(x, 140, 124, 6);
+    ctx.fillRect(x, 273, 128, 3);
+    for (let j = 0; j < 4; j++) {
+      ctx.fillRect(x + j * 7, 286, 4, 19);
+    }
+    ctx.fillStyle = '#f4fbff';
+    ctx.font = 'italic 900 19px Arial';
+    ctx.fillText('ODD / EVEN', x + 30, 302, 93);
+  }
+  const map = new THREE.CanvasTexture(canvas);
+  map.colorSpace = THREE.SRGBColorSpace;
+  map.wrapS = THREE.RepeatWrapping;
+  map.repeat.x = 5;
+  return map;
 }
