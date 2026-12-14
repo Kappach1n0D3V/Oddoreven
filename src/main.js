@@ -94,9 +94,11 @@ function formatTransportPill(vm) {
       ? '⚡ Direct P2P'
       : channel === 'relay'
         ? '🌐 Live Relay'
-        : channel === 'p2p-ready'
-          ? '⚡ Room Live'
-          : '🖥️ Local Ready';
+        : channel === 'ntfy'
+          ? '🛡️ HTTPS Relay'
+          : channel === 'p2p-ready'
+            ? '⚡ Room Live'
+            : '🖥️ Local Ready';
   const ping = pingMs ? ` · ${pingMs}ms` : '';
   return `<span class="pill pill-green">${label}${ping}</span>`;
 }
